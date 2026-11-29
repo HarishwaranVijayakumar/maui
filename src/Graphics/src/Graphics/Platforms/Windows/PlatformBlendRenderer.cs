@@ -30,6 +30,7 @@ namespace Microsoft.Maui.Graphics.Platform
 		CanvasRenderTarget _output;
 		CanvasRenderTarget _coverage;
 		CanvasSolidColorBrush _coverageBrush;
+		bool _hasBlendResult;
 
 		internal PlatformBlendRenderer(CanvasDrawingSession target, WSize size)
 		{
@@ -41,11 +42,14 @@ namespace Microsoft.Maui.Graphics.Platform
 
 		internal void Draw(Action<CanvasDrawingSession> draw, Action<CanvasDrawingSession, ICanvasBrush> drawCoverage, PlatformCanvasState state)
 		{
-			if (_destination is null && state.BlendMode == BlendMode.Normal && !state.IsShadowed && !state.IsBlurred)
+			if (state.BlendMode == BlendMode.Normal && !_hasBlendResult)
 			{
 				draw(_target);
-				DrawClipped(_recordingSession, draw, state);
-				return;
+				if (_destination is null && !state.IsShadowed && !state.IsBlurred)
+				{
+					DrawClipped(_recordingSession, draw, state);
+					return;
+				}
 			}
 
 			// Rasterize effects immediately: their input bitmap is reused by later draws.
@@ -109,6 +113,7 @@ namespace Microsoft.Maui.Graphics.Platform
 					session.DrawImage(result);
 				}
 				(_destination, _output) = (_output, _destination);
+				_hasBlendResult = true;
 			}
 			finally
 			{
@@ -197,7 +202,7 @@ namespace Microsoft.Maui.Graphics.Platform
 
 		void EnsureDestination()
 		{
-			if (_destination is not null)
+			if (_hasBlendResult)
 			{
 				return;
 			}

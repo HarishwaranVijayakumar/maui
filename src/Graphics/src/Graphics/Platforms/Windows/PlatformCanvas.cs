@@ -114,6 +114,8 @@ namespace Microsoft.Maui.Graphics.Platform
 			set => _canvasSize = value;
 		}
 
+		internal global::Windows.Foundation.Size? BlendSurfaceSize { get; set; }
+
 		public bool BitmapPatternFills
 		{
 			get => _bitmapPatternFills;
@@ -788,7 +790,7 @@ namespace Microsoft.Maui.Graphics.Platform
 
 		private void Draw(Action<CanvasDrawingSession> drawingAction, Action<CanvasDrawingSession, ICanvasBrush> coverageAction)
 		{
-			_blendRenderer ??= new PlatformBlendRenderer(_session, _canvasSize);
+			_blendRenderer ??= new PlatformBlendRenderer(_session, BlendSurfaceSize ?? _canvasSize);
 			_blendRenderer.Draw(
 				session => DrawWithEffects(drawingAction, session),
 				(session, brush) => DrawWithEffects(s => coverageAction(s, brush), session),
