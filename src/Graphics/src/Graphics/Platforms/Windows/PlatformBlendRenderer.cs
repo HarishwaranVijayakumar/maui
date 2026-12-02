@@ -202,7 +202,7 @@ namespace Microsoft.Maui.Graphics.Platform
 
 		void EnsureDestination()
 		{
-			if (_hasBlendResult)
+			if (_destination is not null)
 			{
 				return;
 			}
@@ -251,7 +251,7 @@ namespace Microsoft.Maui.Graphics.Platform
 		{
 			try
 			{
-				if (_destination is not null)
+				if (_hasBlendResult)
 				{
 					var transform = _target.Transform;
 					var blend = _target.Blend;
