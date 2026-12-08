@@ -1,10 +1,12 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -13,6 +15,11 @@ namespace Microsoft.Maui.Media
 {
 	partial class ScreenshotImplementation : IPlatformScreenshot, IScreenshot, IViewScreenshot
 	{
+#nullable enable annotations
+		[ThreadStatic]
+		static SemaphoreSlim? renderGate;
+#nullable restore
+
 		public bool IsCaptureSupported =>
 			true;
 
@@ -43,9 +50,7 @@ namespace Microsoft.Maui.Media
 			{
 				var bmp = new RenderTargetBitmap();
 
-				// NOTE: Return to the main thread so we can access view properties such as
-				//       width and height. Do not ConfigureAwait!
-				await bmp.RenderAsync(element);
+				await RenderAsync(bmp, element);
 
 				// get the view information first
 				var width = bmp.PixelWidth;
@@ -56,6 +61,55 @@ namespace Microsoft.Maui.Media
 
 				return new ScreenshotResult(width, height, pixels);
 			}
+		}
+
+		static async Task RenderAsync(RenderTargetBitmap bitmap, UIElement element)
+		{
+			// Overlapping captures on this UI thread can render the same subtree.
+			var gate = renderGate ??= new SemaphoreSlim(1, 1);
+			await gate.WaitAsync();
+			try
+			{
+				var original = element?.RasterizationScale ?? 1;
+				var adjusted = original / GetCaptureScale(element);
+				if (adjusted == original || !(adjusted is > 0 and <= float.MaxValue))
+				{
+					await bitmap.RenderAsync(element);
+					return;
+				}
+
+				// WinUI sizes the bitmap independently of the on-screen glyph resolution.
+				element.RasterizationScale = adjusted;
+				try
+				{
+					await bitmap.RenderAsync(element);
+				}
+				finally
+				{
+					// Restore on the UI thread, unless the app set a new value during capture.
+					if (element.RasterizationScale == adjusted)
+						element.RasterizationScale = original;
+				}
+			}
+			finally
+			{
+				gate.Release();
+			}
+		}
+
+		static double GetCaptureScale(UIElement element)
+		{
+			if (element?.XamlRoot is null || element.TransformToVisual(null) is not MatrixTransform transform)
+			{
+				return 1;
+			}
+
+			var matrix = transform.Matrix;
+			var scaleX = Math.Sqrt(matrix.M11 * matrix.M11 + matrix.M12 * matrix.M12);
+			var scaleY = Math.Sqrt(matrix.M21 * matrix.M21 + matrix.M22 * matrix.M22);
+			// Use the less compressed axis to avoid a large rasterization increase for nonuniform transforms.
+			var scale = Math.Max(scaleX, scaleY);
+			return scale is > 1e-6 and < 1 - 1e-6 ? scale : 1;
 		}
 
 #nullable enable annotations
