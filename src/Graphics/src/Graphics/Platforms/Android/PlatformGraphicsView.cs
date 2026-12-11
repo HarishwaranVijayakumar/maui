@@ -43,6 +43,7 @@ namespace Microsoft.Maui.Graphics.Platform
 
 		// Overridden by friend assemblies to supply the density source used for draw scaling.
 		internal virtual float GetDisplayDensity() => Resources.DisplayMetrics.Density;
+		internal bool AllowDrawingOverflow { get; set; }
 
 		public Color BackgroundColor
 		{
@@ -95,7 +96,8 @@ namespace Microsoft.Maui.Graphics.Platform
 
 			// Save the canvas state and clip to view bounds to prevent drawing outside
 			androidCanvas.Save();
-			androidCanvas.ClipRect(0, 0, _width, _height);
+			if (!AllowDrawingOverflow)
+				androidCanvas.ClipRect(0, 0, _width, _height);
 
 			_canvas.Canvas = androidCanvas;
 			if (_backgroundColor != null)

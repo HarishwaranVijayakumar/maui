@@ -12,6 +12,11 @@ namespace Microsoft.Maui.Platform
 
 		public static void InvalidateShape(this PlatformGraphicsView platformView, IShapeView shapeView)
 		{
+			if (platformView is MauiShapeView shape)
+			{
+				shape.UpdateOverflow();
+			}
+
 			platformView.Invalidate();
 		}
 	}

@@ -12,7 +12,10 @@ namespace Microsoft.Maui.Platform
 
 		public static void InvalidateShape(this PlatformGraphicsView platformView, IShapeView shapeView)
 		{
-			platformView.InvalidateDrawable();
+			if (platformView is MauiShapeView shape)
+				shape.InvalidateShapeDrawing();
+			else
+				platformView.InvalidateDrawable();
 		}
 	}
 }

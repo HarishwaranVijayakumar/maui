@@ -4,9 +4,13 @@ using Microsoft.Graphics.Canvas.UI.Xaml;
 #if NETFX_CORE
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Media;
+using NativeColors = Windows.UI.Colors;
 #else
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using NativeColors = Microsoft.UI.Colors;
 #endif
 
 #if MAUI_GRAPHICS_WIN2D
@@ -26,6 +30,8 @@ namespace Microsoft.Maui.Graphics.Platform
 		: UserControl
 	{
 		private CanvasControl _canvasControl;
+		private Canvas _overflowHost;
+		private RectF? _overflowSurface;
 		private readonly PlatformCanvas _canvas;
 
 		private IDrawable _drawable;
@@ -42,7 +48,14 @@ namespace Microsoft.Maui.Graphics.Platform
 
 			Loaded += UserControl_Loaded;
 			Unloaded += UserControl_Unloaded;
+			SizeChanged += (_, _) =>
+			{
+				if (GetOverflowBounds != null)
+					Invalidate();
+			};
 		}
+
+		internal Func<IDrawable, RectF, double, RectF?> GetOverflowBounds { get; set; }
 
 		public IDrawable Drawable
 		{
@@ -56,6 +69,7 @@ namespace Microsoft.Maui.Graphics.Platform
 
 		public void Invalidate()
 		{
+			UpdateOverflowSurface();
 			_canvasControl?.Invalidate();
 		}
 
@@ -64,6 +78,7 @@ namespace Microsoft.Maui.Graphics.Platform
 			_canvasControl = new CanvasControl();
 			_canvasControl.Draw += OnDraw;
 			Content = _canvasControl;
+			Invalidate();
 		}
 
 		private void UserControl_Unloaded(object sender, RoutedEventArgs e)
@@ -71,9 +86,83 @@ namespace Microsoft.Maui.Graphics.Platform
 			// Explicitly remove references to allow the Win2D controls to get garbage collected
 			if (_canvasControl != null && !_canvasControl.IsLoaded)
 			{
+				_canvasControl.Draw -= OnDraw;
 				_canvasControl.RemoveFromVisualTree();
+				if (_overflowHost != null)
+				{
+					_overflowHost.Children.Clear();
+					Content = null;
+					_overflowHost = null;
+					_overflowSurface = null;
+				}
 				_canvasControl = null;
 			}
+		}
+
+		private void UpdateOverflowSurface()
+		{
+			if (_canvasControl == null || GetOverflowBounds == null)
+				return;
+
+			var bounds = GetDrawingBounds((float)ActualWidth, (float)ActualHeight, out var scaleX, out var scaleY);
+			_overflowSurface = null;
+			double displayScale = (XamlRoot?.RasterizationScale ?? 1) * Math.Max(scaleX, scaleY);
+			if (GetOverflowBounds(_drawable, bounds, displayScale) is { } ink)
+			{
+				bool rtl = FlowDirection == FlowDirection.RightToLeft;
+				float left = MathF.Floor(rtl ? bounds.Width - ink.Right * scaleX : ink.Left * scaleX);
+				float right = MathF.Ceiling(rtl ? bounds.Width - ink.Left * scaleX : ink.Right * scaleX);
+				float top = MathF.Floor(ink.Top * scaleY);
+				float bottom = MathF.Ceiling(ink.Bottom * scaleY);
+				float width = right - left;
+				float height = bottom - top;
+				if (width > 0 && height > 0 && float.IsFinite(width) && float.IsFinite(height))
+					_overflowSurface = new RectF(left, top, width, height);
+			}
+
+			if (_overflowSurface is { } surface)
+			{
+				if (_overflowHost == null)
+				{
+					// The Canvas positions the surface without contributing its size to layout.
+					Content = null;
+					_overflowHost = new Canvas { Background = new SolidColorBrush(NativeColors.Transparent) };
+					_canvasControl.IsHitTestVisible = false;
+					_overflowHost.Children.Add(_canvasControl);
+					Content = _overflowHost;
+				}
+
+				_canvasControl.Width = surface.Width;
+				_canvasControl.Height = surface.Height;
+				Canvas.SetLeft(_canvasControl, surface.Left);
+				Canvas.SetTop(_canvasControl, surface.Top);
+			}
+			else if (_overflowHost != null)
+			{
+				_overflowHost.Children.Clear();
+				_overflowHost = null;
+				_canvasControl.ClearValue(WidthProperty);
+				_canvasControl.ClearValue(HeightProperty);
+				_canvasControl.ClearValue(Canvas.LeftProperty);
+				_canvasControl.ClearValue(Canvas.TopProperty);
+				_canvasControl.ClearValue(IsHitTestVisibleProperty);
+				Content = _canvasControl;
+			}
+		}
+
+		private static RectF GetDrawingBounds(float actualWidth, float actualHeight, out float scaleX, out float scaleY)
+		{
+			var logicalWidth = MathF.Round(actualWidth);
+			var logicalHeight = MathF.Round(actualHeight);
+			if (logicalWidth > 0 && logicalHeight > 0)
+			{
+				scaleX = actualWidth / logicalWidth;
+				scaleY = actualHeight / logicalHeight;
+				return new RectF(0, 0, logicalWidth, logicalHeight);
+			}
+
+			scaleX = scaleY = 1;
+			return new RectF(0, 0, actualWidth, actualHeight);
 		}
 
 		private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
@@ -81,28 +170,11 @@ namespace Microsoft.Maui.Graphics.Platform
 			if (_drawable == null)
 				return;
 
-			var actualWidth = (float)sender.ActualWidth;
-			var actualHeight = (float)sender.ActualHeight;
-
-			var logicalWidth = MathF.Round(actualWidth);
-			var logicalHeight = MathF.Round(actualHeight);
-
-			float adjustedScaleX = 1f, adjustedScaleY = 1f;
-			if (logicalWidth > 0 && logicalHeight > 0)
-			{
-				adjustedScaleX = actualWidth / logicalWidth;
-				adjustedScaleY = actualHeight / logicalHeight;
-				_dirty.Width = logicalWidth;
-				_dirty.Height = logicalHeight;
-			}
-			else
-			{
-				_dirty.Width = actualWidth;
-				_dirty.Height = actualHeight;
-			}
-
-			_dirty.X = 0f;
-			_dirty.Y = 0f;
+			var overflow = _overflowSurface;
+			_dirty = GetDrawingBounds(
+				(float)(overflow.HasValue ? ActualWidth : sender.ActualWidth),
+				(float)(overflow.HasValue ? ActualHeight : sender.ActualHeight),
+				out float adjustedScaleX, out float adjustedScaleY);
 
 			PlatformGraphicsService.ThreadLocalCreator = sender;
 			try
@@ -128,6 +200,9 @@ namespace Microsoft.Maui.Graphics.Platform
 						Matrix3x2.CreateScale(-1, 1) *
 						Matrix3x2.CreateTranslation(_dirty.Width, 0));
 				}
+
+				if (overflow is { } surface)
+					_canvas.ConcatenateTransform(Matrix3x2.CreateTranslation(-surface.Left, -surface.Top));
 
 				_drawable.Draw(_canvas, _dirty);
 			}

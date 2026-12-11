@@ -33,6 +33,8 @@ namespace Microsoft.Maui.Graphics
 
 		internal WindingMode WindingMode { get; set; }
 		internal Matrix3x2? RenderTransform { get; set; }
+		internal bool AllowOverflow { get; set; }
+		internal bool DrawsOverflow => AllowOverflow && RenderTransform is { IsIdentity: false };
 
 		public void UpdateShapeView(IShapeView? shape)
 		{
@@ -51,24 +53,57 @@ namespace Microsoft.Maui.Graphics
 
 		public void Draw(ICanvas canvas, RectF dirtyRect)
 		{
-			var rect = dirtyRect;
-
-			IShape? shape = ShapeView?.Shape;
-
-			if (shape == null)
-				return;
-
-			PathF? path = shape.PathForBounds(rect);
-
+			var path = GetPath(dirtyRect);
 			if (path == null)
 				return;
 
-			ApplyTransform(path);
-
 			// Draw fill first, then stroke on top to ensure stroke is fully visible
-			DrawFillPath(canvas, rect, path);
-			DrawStrokePath(canvas, rect, path);
+			DrawFillPath(canvas, dirtyRect, path);
+			DrawStrokePath(canvas, dirtyRect, path);
 		}
+
+		PathF? GetPath(RectF bounds)
+		{
+			var path = ShapeView?.Shape?.PathForBounds(bounds);
+			if (RenderTransform is { } transform)
+				path?.Transform(transform);
+			return path;
+		}
+
+#if IOS || MACCATALYST || WINDOWS
+		internal RectF? GetOverflowBounds(RectF layoutBounds, double displayScale)
+		{
+			if (!DrawsOverflow || layoutBounds.IsEmpty)
+				return null;
+
+			using var path = GetPath(layoutBounds);
+			if (path is null || path.Count == 0)
+				return null;
+
+			float padding = 1;
+			if (ShapeView is { Stroke: not null, StrokeThickness: > 0 } shape)
+			{
+				float extent = shape.StrokeLineJoin == LineJoin.Miter ? shape.StrokeMiterLimit : 1;
+				if (shape.StrokeLineCap == LineCap.Square)
+					extent = MathF.Max(extent, MathF.Sqrt(2));
+				padding += (float)shape.StrokeThickness / 2 * MathF.Max(1, extent);
+			}
+
+			var bounds = path.Bounds.Inflate(padding, padding);
+			if (layoutBounds.Contains(bounds) || !float.IsFinite(bounds.Right) || !float.IsFinite(bounds.Bottom))
+				return null;
+
+			// Limit the extra backing allocation in device pixels. Oversized transforms can
+			// still draw into the original surface instead of creating an enormous texture.
+			double width = Math.Ceiling(bounds.Width * displayScale) + 2;
+			double height = Math.Ceiling(bounds.Height * displayScale) + 2;
+			if (width <= 8192 && height <= 8192 && width * height <= 16_777_216)
+				return bounds;
+
+			System.Diagnostics.Debug.WriteLine("Path render transform overflow exceeds the drawing surface budget.");
+			return null;
+		}
+#endif
 
 		void DrawStrokePath(ICanvas canvas, RectF dirtyRect, PathF path)
 		{
@@ -143,14 +178,6 @@ namespace Microsoft.Maui.Graphics
 		void ClipPath(ICanvas canvas, PathF path)
 		{
 			canvas.ClipPath(path, WindingMode);
-		}
-
-		void ApplyTransform(PathF path)
-		{
-			if (RenderTransform == null)
-				return;
-
-			path.Transform(RenderTransform.Value);
 		}
 	}
 }

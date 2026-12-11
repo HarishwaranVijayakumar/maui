@@ -7,14 +7,14 @@ namespace Microsoft.Maui.Controls.Handlers
 {
 	public partial class PathHandler
 	{
-		public static void MapShape(IShapeViewHandler handler, Path path)
-		{
-			handler.PlatformView?.UpdatePath(path);
-		}
+		public static void MapShape(IShapeViewHandler handler, Path path) => UpdatePath(handler, path);
 
-		public static void MapData(IShapeViewHandler handler, Path path)
+		public static void MapData(IShapeViewHandler handler, Path path) => UpdatePath(handler, path);
+
+		static void UpdatePath(IShapeViewHandler handler, Path path)
 		{
 			handler.PlatformView?.UpdatePath(path);
+			handler.UpdateValue(nameof(Path.RenderTransform));
 		}
 
 		public static void MapRenderTransform(IShapeViewHandler handler, Path path)
@@ -26,12 +26,8 @@ namespace Microsoft.Maui.Controls.Handlers
 
 			if (drawable is ShapeDrawable shapeDrawable)
 			{
-				Matrix? matrix = path.RenderTransform?.Value;
-
-				if (matrix != null)
-				{
-					shapeDrawable.UpdateRenderTransform(matrix.Value.ToMatrix3X2());
-				}
+				shapeDrawable.AllowOverflow = true;
+				shapeDrawable.UpdateRenderTransform(path.RenderTransform?.Value.ToMatrix3X2());
 			}
 
 			handler.PlatformView?.InvalidateShape(path);

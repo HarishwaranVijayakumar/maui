@@ -75,6 +75,10 @@ namespace Microsoft.Maui.Controls.Shapes
 		/// <summary>
 		/// Gets or sets the <see cref="Transform"/> applied to the path geometry. This is a bindable property.
 		/// </summary>
+		/// <remarks>
+		/// Transformed geometry can extend beyond the path's layout bounds without changing
+		/// its layout size. An explicit clip or clipping ancestor can still limit drawing.
+		/// </remarks>
 		public Transform RenderTransform
 		{
 			set { SetValue(RenderTransformProperty, value); }

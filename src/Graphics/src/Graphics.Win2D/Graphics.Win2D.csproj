@@ -31,6 +31,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Microsoft.Maui" />
     <ProjectReference Include="..\Graphics\Graphics.csproj" />
   </ItemGroup>
 

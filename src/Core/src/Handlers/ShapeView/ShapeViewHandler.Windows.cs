@@ -1,4 +1,5 @@
-﻿using Microsoft.Maui.Graphics.Platform;
+﻿using Microsoft.Maui.Graphics;
+using Microsoft.Maui.Graphics.Platform;
 using Microsoft.Maui.Graphics.Win2D;
 
 namespace Microsoft.Maui.Handlers
@@ -6,7 +7,10 @@ namespace Microsoft.Maui.Handlers
 	public partial class ShapeViewHandler : ViewHandler<IShapeView, W2DGraphicsView>
 	{
 		protected override W2DGraphicsView CreatePlatformView()
-			=> new W2DGraphicsView();
+			=> new W2DGraphicsView
+			{
+				GetOverflowBounds = static (drawable, bounds, scale) => (drawable as ShapeDrawable)?.GetOverflowBounds(bounds, scale),
+			};
 
 		public override bool NeedsContainer =>
 			VirtualView?.Background != null ||
