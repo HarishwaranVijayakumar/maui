@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Microsoft.Maui.Graphics;
 using NSubstitute;
 using Xunit;
 
@@ -74,6 +75,164 @@ namespace Microsoft.Maui.Controls.Core.UnitTests.Layouts
 			var handler = ListenForInvalidation(grid);
 			grid.ColumnSpacing = 100;
 			AssertInvalidated(handler);
+		}
+
+		[Fact]
+		public void SharedSizeGroupDefaultsToNullAndInvalidatesItsGridWhenChanged()
+		{
+			var grid = new Grid
+			{
+				ColumnDefinitions = new ColumnDefinitionCollection
+				{
+					new ColumnDefinition(GridLength.Auto)
+				}
+			};
+			var definition = grid.ColumnDefinitions[0];
+			var handler = ListenForInvalidation(grid);
+
+			Assert.Null(definition.SharedSizeGroup);
+			definition.SharedSizeGroup = "DescriptionColumn";
+
+			Assert.Equal("DescriptionColumn", definition.SharedSizeGroup);
+			AssertInvalidated(handler);
+		}
+
+		[Fact]
+		public void SharedSizeScopeAttachedPropertyIsNotInherited()
+		{
+			var scope = new VerticalStackLayout();
+			var child = new Grid();
+
+			Grid.SetIsSharedSizeScope(scope, true);
+
+			Assert.True(Grid.GetIsSharedSizeScope(scope));
+			Assert.False(Grid.GetIsSharedSizeScope(child));
+		}
+
+		[Fact]
+		public void DisablingSharedSizeScopeInvalidatesGridWithGroupedTracks()
+		{
+			using var fixture = new BaseTestFixture();
+			var grid = new Grid
+			{
+				ColumnDefinitions = { new ColumnDefinition(GridLength.Auto) { SharedSizeGroup = "Labels" } }
+			};
+			var scope = new VerticalStackLayout { Children = { grid } };
+			Grid.SetIsSharedSizeScope(scope, true);
+			var handler = ListenForInvalidation(grid);
+
+			Grid.SetIsSharedSizeScope(scope, false);
+
+			AssertInvalidated(handler);
+		}
+
+		[Fact]
+		public void SharedAutoTracksGrowShrinkAndGrowAgainWhenScopeToggles()
+		{
+			using var fixture = new BaseTestFixture();
+			var shortContent = new GridTestView(30, 12);
+			var longContent = new GridTestView(80, 36);
+			var first = CreateSharedAutoGrid(shortContent);
+			var second = CreateSharedAutoGrid(longContent);
+			var scope = new VerticalStackLayout { Children = { first, second } };
+
+			void AssertTrackSizes(bool share, Size firstSize)
+			{
+				Grid.SetIsSharedSizeScope(scope, share);
+				MeasureAndArrange(second);
+				MeasureAndArrange(first);
+
+				Assert.Equal(firstSize, shortContent.Bounds.Size);
+				Assert.Equal(new Size(80, 36), longContent.Bounds.Size);
+			}
+
+			AssertTrackSizes(true, new Size(80, 36));
+			AssertTrackSizes(false, new Size(30, 12));
+			AssertTrackSizes(true, new Size(80, 36));
+		}
+
+		[Fact]
+		public void GroupedStarBecomesAutoOnlyInsideScopeAndUngroupedStarsKeepTheirWeights()
+		{
+			using var fixture = new BaseTestFixture();
+			var grouped = new GridTestView(30, 10);
+			var star = new GridTestView(10, 10);
+			var doubleStar = new GridTestView(10, 10);
+			var grid = new Grid
+			{
+				ColumnDefinitions =
+				{
+					new ColumnDefinition(GridLength.Star) { SharedSizeGroup = "Labels" },
+					new ColumnDefinition(GridLength.Star),
+					new ColumnDefinition(new GridLength(2, GridUnitType.Star))
+				}
+			};
+			grid.Add(grouped);
+			grid.Add(star);
+			grid.Add(doubleStar);
+			Grid.SetColumn(star, 1);
+			Grid.SetColumn(doubleStar, 2);
+
+			MeasureAndArrange(grid);
+			Assert.Equal(60, grouped.Bounds.Width);
+			Assert.Equal(60, star.Bounds.Width);
+			Assert.Equal(120, doubleStar.Bounds.Width);
+
+			Grid.SetIsSharedSizeScope(grid, true);
+			MeasureAndArrange(grid);
+			Assert.Equal(30, grouped.Bounds.Width);
+			Assert.Equal(70, star.Bounds.Width);
+			Assert.Equal(140, doubleStar.Bounds.Width);
+		}
+
+		[Fact]
+		public void FixedSharedColumnSetsSizeOnlyInItsOwnScope()
+		{
+			using var fixture = new BaseTestFixture();
+			var outerContent = new GridTestView(20, 10);
+			var nestedContent = new GridTestView(90, 10);
+			var outerGrid = CreateSharedAutoGrid(outerContent);
+			var nestedGrid = CreateSharedAutoGrid(nestedContent);
+			var fixedGrid = CreateSharedAutoGrid(new GridTestView(10, 10));
+			fixedGrid.ColumnDefinitions[0].Width = new GridLength(60);
+			var nestedScope = new VerticalStackLayout { Children = { nestedGrid } };
+			var outerScope = new VerticalStackLayout { Children = { outerGrid, fixedGrid, nestedScope } };
+			Grid.SetIsSharedSizeScope(nestedScope, true);
+			Grid.SetIsSharedSizeScope(outerScope, true);
+
+			MeasureAndArrange(nestedGrid);
+			MeasureAndArrange(fixedGrid);
+			MeasureAndArrange(outerGrid);
+
+			Assert.Equal(60, outerContent.Bounds.Width);
+			Assert.Equal(90, nestedContent.Bounds.Width);
+		}
+
+		static Grid CreateSharedAutoGrid(View content)
+		{
+			var grid = new Grid
+			{
+				ColumnDefinitions = { new ColumnDefinition(GridLength.Auto) { SharedSizeGroup = "Labels" } },
+				RowDefinitions = { new RowDefinition(GridLength.Auto) { SharedSizeGroup = "Captions" } }
+			};
+			grid.Add(content);
+			return grid;
+		}
+
+		static void MeasureAndArrange(Grid grid)
+		{
+			var layout = (Maui.ILayout)grid;
+			layout.CrossPlatformMeasure(240, 120);
+			layout.CrossPlatformArrange(new Rect(0, 0, 240, 120));
+		}
+
+		sealed class GridTestView(double width, double height) : View
+		{
+			protected override Size MeasureOverride(double widthConstraint, double heightConstraint)
+			{
+				DesiredSize = new Size(width, height);
+				return DesiredSize;
+			}
 		}
 
 		[Theory]
