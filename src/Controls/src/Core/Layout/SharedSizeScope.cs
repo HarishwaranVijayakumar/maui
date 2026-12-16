@@ -1,8 +1,10 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Controls.Internals;
+using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Layouts;
 
 namespace Microsoft.Maui.Controls
@@ -15,6 +17,7 @@ namespace Microsoft.Maui.Controls
 		readonly Dictionary<string, SharedSizeValue> _sharedSizes = new(StringComparer.Ordinal);
 		readonly Dictionary<string, GridLength> _groupLengths = new(StringComparer.Ordinal);
 		readonly List<Dictionary<string, SharedSizeValue>> _sizeHistory = new();
+		bool _commitPending;
 		bool _commitScheduled;
 		bool _cycleDetected;
 		int _changingCommitCount;
@@ -48,7 +51,7 @@ namespace Microsoft.Maui.Controls
 			ResetConvergenceTracking();
 			PruneReports(grid);
 			RebuildGroupLengths();
-			ScheduleCommit();
+			ScheduleCommit(grid);
 		}
 
 		public void ResetConvergenceTracking()
@@ -80,6 +83,11 @@ namespace Microsoft.Maui.Controls
 
 		public void Report(Grid grid, bool isColumn, int index, string group, double size)
 		{
+			if (!IsEffectivelyVisible(grid))
+			{
+				return;
+			}
+
 			var key = new DefinitionKey(grid, isColumn, index, grid.GetSharedDefinitionAt(isColumn, index));
 			if (_reports.TryGetValue(key, out var previous)
 				&& StringComparer.Ordinal.Equals(previous.Group, group)
@@ -89,16 +97,18 @@ namespace Microsoft.Maui.Controls
 			}
 
 			_reports[key] = new DefinitionReport(group, size);
-			ScheduleCommit();
+			ScheduleCommit(grid);
 		}
 
 		public void InvalidateGrid(Grid grid)
 		{
-			if (grid.IsVisible)
+			if (IsEffectivelyVisible(grid))
 			{
 				((IView)grid).InvalidateMeasure();
 			}
 		}
+
+		static bool IsEffectivelyVisible(Grid grid) => ((IView)grid).Visibility == Visibility.Visible;
 
 		void RemoveReports(Grid grid)
 		{
@@ -127,7 +137,7 @@ namespace Microsoft.Maui.Controls
 			foreach (var pair in _reports)
 			{
 				if (pair.Key.Grid == grid
-					&& (!grid.IsVisible
+					&& (!IsEffectivelyVisible(grid)
 						|| !grid.TryGetSharedDefinition(pair.Key.IsColumn, pair.Key.Index, out var group, out _)
 						|| !StringComparer.Ordinal.Equals(pair.Value.Group, group)
 						|| !ReferenceEquals(pair.Key.Definition, grid.GetSharedDefinitionAt(pair.Key.IsColumn, pair.Key.Index))))
@@ -152,7 +162,7 @@ namespace Microsoft.Maui.Controls
 			for (int gridIndex = 0; gridIndex < _grids.Count; gridIndex++)
 			{
 				var grid = _grids[gridIndex];
-				if (!grid.IsVisible)
+				if (!IsEffectivelyVisible(grid))
 				{
 					continue;
 				}
@@ -184,15 +194,29 @@ namespace Microsoft.Maui.Controls
 			}
 		}
 
-		void ScheduleCommit()
+		void ScheduleCommit(Grid? participant = null)
 		{
-			if (_commitScheduled || _cycleDetected)
+			_commitPending = true;
+			TryScheduleCommit(participant);
+		}
+
+		public void TryScheduleCommit(Grid? participant = null)
+		{
+			if (!_commitPending || _commitScheduled || _cycleDetected)
+			{
+				return;
+			}
+
+			var dispatcher = _owner.FindMauiContext()?.Services.GetService<IDispatcher>()
+				?? participant?.FindMauiContext()?.Services.GetService<IDispatcher>()
+				?? Dispatcher.GetForCurrentThread();
+			if (dispatcher is null)
 			{
 				return;
 			}
 
 			_commitScheduled = true;
-			if (!_owner.Dispatcher.Dispatch(Commit))
+			if (!dispatcher.Dispatch(Commit))
 			{
 				_commitScheduled = false;
 				MauiLogger<SharedSizeScope>.Log(LogLevel.Error,
@@ -202,6 +226,7 @@ namespace Microsoft.Maui.Controls
 
 		void Commit()
 		{
+			_commitPending = false;
 			_commitScheduled = false;
 
 			var nextSizes = new Dictionary<string, SharedSizeValue>(_groupLengths.Count, StringComparer.Ordinal);
@@ -269,7 +294,7 @@ namespace Microsoft.Maui.Controls
 			for (int gridIndex = 0; gridIndex < _grids.Count; gridIndex++)
 			{
 				var grid = _grids[gridIndex];
-				if (!grid.IsVisible || !grid.ContainsAnySharedGroup(changedGroups))
+				if (!IsEffectivelyVisible(grid) || !grid.ContainsAnySharedGroup(changedGroups))
 				{
 					continue;
 				}
