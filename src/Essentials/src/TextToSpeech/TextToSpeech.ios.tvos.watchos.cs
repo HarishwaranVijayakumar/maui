@@ -16,10 +16,10 @@ namespace Microsoft.Maui.Media
 			Task.FromResult(AVSpeechSynthesisVoice.GetSpeechVoices()
 				.Select(v => new Locale(v.Language, null, v.Name, v.Identifier)));
 
-		async Task PlatformSpeakAsync(string text, SpeechOptions options, CancellationToken cancelToken)
+		async Task<bool> PlatformSpeakAsync(string text, SpeechOptions options, CancellationToken cancelToken)
 		{
 			using var speechUtterance = GetSpeechUtterance(text, options);
-			await SpeakUtterance(speechUtterance, cancelToken);
+			return await SpeakUtterance(speechUtterance, cancelToken);
 		}
 
 		static AVSpeechUtterance GetSpeechUtterance(string text, SpeechOptions options)
@@ -55,33 +55,41 @@ namespace Microsoft.Maui.Media
 			return speechUtterance;
 		}
 
-		async Task SpeakUtterance(AVSpeechUtterance speechUtterance, CancellationToken cancelToken)
+		async Task<bool> SpeakUtterance(AVSpeechUtterance speechUtterance, CancellationToken cancelToken)
 		{
-			var tcsUtterance = new TaskCompletionSource<bool>();
+			var tcsUtterance = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			var synthesizer = speechSynthesizer.Value;
+			using var registration = cancelToken.Register(() => tcsUtterance.TrySetResult(false));
 			try
 			{
-				speechSynthesizer.Value.DidFinishSpeechUtterance += OnFinishedSpeechUtterance;
-				speechSynthesizer.Value.SpeakUtterance(speechUtterance);
-				using (cancelToken.Register(TryCancel))
-				{
-					await tcsUtterance.Task;
-				}
+				synthesizer.DidFinishSpeechUtterance += OnFinishedSpeechUtterance;
+				synthesizer.DidCancelSpeechUtterance += OnCancelledSpeechUtterance;
+				if (tcsUtterance.Task.IsCompleted)
+					return false;
+
+				synthesizer.SpeakUtterance(speechUtterance);
+				var completed = await tcsUtterance.Task;
+				if (!completed && cancelToken.IsCancellationRequested)
+					synthesizer.StopSpeaking(AVSpeechBoundary.Immediate);
+
+				return completed;
 			}
 			finally
 			{
-				speechSynthesizer.Value.DidFinishSpeechUtterance -= OnFinishedSpeechUtterance;
-			}
-
-			void TryCancel()
-			{
-				speechSynthesizer.Value?.StopSpeaking(AVSpeechBoundary.Immediate);
-				tcsUtterance?.TrySetResult(true);
+				synthesizer.DidFinishSpeechUtterance -= OnFinishedSpeechUtterance;
+				synthesizer.DidCancelSpeechUtterance -= OnCancelledSpeechUtterance;
 			}
 
 			void OnFinishedSpeechUtterance(object sender, AVSpeechSynthesizerUteranceEventArgs args)
 			{
 				if (speechUtterance == args.Utterance)
-					tcsUtterance?.TrySetResult(true);
+					tcsUtterance.TrySetResult(true);
+			}
+
+			void OnCancelledSpeechUtterance(object sender, AVSpeechSynthesizerUteranceEventArgs args)
+			{
+				if (speechUtterance == args.Utterance)
+					tcsUtterance.TrySetResult(false);
 			}
 		}
 

@@ -1,1 +1,5 @@
 #nullable enable
+Microsoft.Maui.Media.SpeechOptions.UtteranceCompleted.get -> System.Action<string?>?
+Microsoft.Maui.Media.SpeechOptions.UtteranceCompleted.set -> void
+Microsoft.Maui.Media.SpeechOptions.UtteranceId.get -> string?
+Microsoft.Maui.Media.SpeechOptions.UtteranceId.set -> void

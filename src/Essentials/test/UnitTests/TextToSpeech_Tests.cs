@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Maui.ApplicationModel;
@@ -20,15 +21,16 @@ namespace Tests
 			using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 			timeout.CancelAfter(TimeSpan.FromSeconds(10));
 			using var queuedCancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-			var finishActive = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			var finishActive = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 			var nextStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-			var active = textToSpeech.QueueSpeechAsync(() => finishActive.Task, timeout.Token);
+			var active = textToSpeech.QueueSpeechAsync(() => finishActive.Task, null, timeout.Token);
 			Task next;
 			try
 			{
 				var queued = textToSpeech.QueueSpeechAsync(
 					() => throw new InvalidOperationException("The canceled utterance should not start."),
+					new SpeechOptions { UtteranceCompleted = _ => throw new InvalidOperationException("The canceled utterance should not notify completion.") },
 					queuedCancellation.Token);
 
 				queuedCancellation.Cancel();
@@ -38,18 +40,80 @@ namespace Tests
 				next = textToSpeech.QueueSpeechAsync(() =>
 				{
 					nextStarted.SetResult();
-					return Task.CompletedTask;
-				}, timeout.Token);
+					return Task.FromResult(true);
+				}, null, timeout.Token);
 
 				Assert.False(nextStarted.Task.IsCompleted, "The next utterance started while the active utterance was still running.");
 			}
 			finally
 			{
-				finishActive.SetResult();
+				finishActive.SetResult(true);
 			}
 
 			await Task.WhenAll(active, next).WaitAsync(timeout.Token);
 			Assert.True(nextStarted.Task.IsCompleted);
+		}
+
+		[Fact]
+		public async Task SuccessfulSpeechNotifiesOnceWithEachRequestsOriginalId()
+		{
+			var tts = new TextToSpeechImplementation();
+			var token = TestContext.Current.CancellationToken;
+			var firstFinished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			var secondFinished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			var firstIds = new List<string>();
+			var secondIds = new List<string>();
+			var options = new SpeechOptions { UtteranceId = "first", UtteranceCompleted = firstIds.Add };
+			var first = tts.QueueSpeechAsync(() => firstFinished.Task, options, token);
+			options.UtteranceId = "second";
+			options.UtteranceCompleted = secondIds.Add;
+			var second = tts.QueueSpeechAsync(() => secondFinished.Task, options, token);
+			options.UtteranceId = "changed";
+			options.UtteranceCompleted = null;
+
+			Assert.Empty(firstIds);
+			firstFinished.SetResult(true);
+			await first.WaitAsync(token);
+			Assert.Equal("first", Assert.Single(firstIds));
+			Assert.Empty(secondIds);
+
+			secondFinished.SetResult(true);
+			await second.WaitAsync(token);
+			Assert.Equal("second", Assert.Single(secondIds));
+		}
+
+		[Fact]
+		public async Task StoppedOrFailedSpeechDoesNotNotifyCompletion()
+		{
+			var tts = new TextToSpeechImplementation();
+			var token = TestContext.Current.CancellationToken;
+			var callbacks = 0;
+			var options = new SpeechOptions { UtteranceCompleted = _ => callbacks++ };
+
+			await tts.QueueSpeechAsync(() => Task.FromResult(false), options, token);
+			await Assert.ThrowsAsync<InvalidOperationException>(() =>
+				tts.QueueSpeechAsync(() => Task.FromException<bool>(new InvalidOperationException()), options, token));
+
+			Assert.Equal(0, callbacks);
+		}
+
+		[Fact]
+		public async Task CompletionCallbackCanStartAnotherSpeechRequest()
+		{
+			var tts = new TextToSpeechImplementation();
+			var token = TestContext.Current.CancellationToken;
+			Task next = null;
+			var options = new SpeechOptions
+			{
+				UtteranceCompleted = _ =>
+				{
+					next = tts.QueueSpeechAsync(() => Task.FromResult(true), null, token);
+					Assert.True(next.IsCompletedSuccessfully);
+				}
+			};
+
+			await tts.QueueSpeechAsync(() => Task.FromResult(true), options, token);
+			Assert.NotNull(next);
 		}
 
 		[Theory]

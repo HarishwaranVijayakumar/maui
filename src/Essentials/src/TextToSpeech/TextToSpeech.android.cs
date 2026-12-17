@@ -30,7 +30,7 @@ namespace Microsoft.Maui.Media
 			return tts;
 		}
 
-		Task PlatformSpeakAsync(string text, SpeechOptions options, CancellationToken cancelToken)
+		Task<bool> PlatformSpeakAsync(string text, SpeechOptions options, CancellationToken cancelToken)
 		{
 			var textToSpeech = GetTextToSpeech();
 			if (textToSpeech == null)
@@ -53,14 +53,11 @@ namespace Microsoft.Maui.Media
 		}
 	}
 
-	class TextToSpeechInternalImplementation : Java.Lang.Object, AndroidTextToSpeech.IOnInitListener,
-#pragma warning disable CS0618
-		AndroidTextToSpeech.IOnUtteranceCompletedListener
-#pragma warning restore CS0618
+	class TextToSpeechInternalImplementation : Java.Lang.Object, AndroidTextToSpeech.IOnInitListener
 	{
 		AndroidTextToSpeech tts;
 		TaskCompletionSource<bool> tcsInitialize;
-		TaskCompletionSource<bool> tcsUtterances;
+		SpeechProgressListener progressListener;
 
 		Task<bool> Initialize()
 		{
@@ -72,10 +69,6 @@ namespace Microsoft.Maui.Media
 			{
 				// set up the TextToSpeech object
 				tts = new AndroidTextToSpeech(Application.Context, this);
-#pragma warning disable CS0618
-				tts.SetOnUtteranceCompletedListener(this);
-#pragma warning restore CS0618
-
 			}
 			catch (Exception e)
 			{
@@ -92,38 +85,29 @@ namespace Microsoft.Maui.Media
 				tts?.Stop();
 				tts?.Shutdown();
 				tts = null;
+				progressListener?.Dispose();
+				progressListener = null;
 			}
 
 			base.Dispose(disposing);
 		}
 
-		int numExpectedUtterances = 0;
-		int numCompletedUtterances = 0;
-
-		public async Task SpeakAsync(string text, int max, SpeechOptions options, CancellationToken cancelToken)
+		public async Task<bool> SpeakAsync(string text, int max, SpeechOptions options, CancellationToken cancelToken)
 		{
 			await Initialize();
 
-			// Wait for any previous calls to finish up
-			if (tcsUtterances?.Task != null)
-				await tcsUtterances.Task;
+			if (cancelToken.IsCancellationRequested)
+				return false;
 
-			tcsUtterances = new TaskCompletionSource<bool>();
-
-			if (cancelToken != default)
+			if (progressListener is null)
 			{
-				cancelToken.Register(() =>
+				var listener = new SpeechProgressListener();
+				if (tts.SetOnUtteranceProgressListener(listener) != OperationResult.Success)
 				{
-					try
-					{
-						tts?.Stop();
-
-						tcsUtterances?.TrySetResult(true);
-					}
-					catch
-					{
-					}
-				});
+					listener.Dispose();
+					throw new InvalidOperationException("Unable to register the text-to-speech progress listener.");
+				}
+				progressListener = listener;
 			}
 
 			if (!string.IsNullOrWhiteSpace(options?.Locale?.Language))
@@ -164,29 +148,43 @@ namespace Microsoft.Maui.Media
 
 			var parts = TextToSpeech.SplitSpeak(text, max);
 
-			numExpectedUtterances = parts.Count;
-
-			var guid = Guid.NewGuid().ToString();
-
-			for (var i = 0; i < parts.Count && !cancelToken.IsCancellationRequested; i++)
+			var requestId = Guid.NewGuid().ToString();
+			var chunkIds = parts.Select((_, index) => $"{requestId}.{index}").ToArray();
+			var request = new SpeechRequest(chunkIds);
+			using var registration = cancelToken.Register(() => request.Completion.TrySetResult(false));
+			progressListener.SetRequest(request);
+			var submitted = false;
+			var completed = false;
+			try
 			{
-				// We require the utterance id to be set if we want the completed listener to fire
-				var map = new Dictionary<string, string>(StringComparer.Ordinal)
+				for (var i = 0; i < parts.Count && !request.Completion.Task.IsCompleted; i++)
 				{
-					{ AndroidTextToSpeech.Engine.KeyParamUtteranceId, $"{guid}.{i}" }
-				};
+					var map = new Dictionary<string, string>(StringComparer.Ordinal)
+					{
+						{ AndroidTextToSpeech.Engine.KeyParamUtteranceId, chunkIds[i] }
+					};
 
-				if (options != null && options.Volume.HasValue)
-					map.Add(AndroidTextToSpeech.Engine.KeyParamVolume, options.Volume.Value.ToString(CultureInfo.InvariantCulture));
+					if (options?.Volume is float volume)
+						map.Add(AndroidTextToSpeech.Engine.KeyParamVolume, volume.ToString(CultureInfo.InvariantCulture));
 
-				// We use an obsolete overload here so it works on older API levels at runtime
-				// Flush on first entry and add (to not flush our own previous) subsequent entries
+					// Flush on the first entry only, then append the remaining chunks.
+					submitted = true;
 #pragma warning disable CS0618
-				tts.Speak(parts[i], i == 0 ? QueueMode.Flush : QueueMode.Add, map);
+					var result = tts.Speak(parts[i], i == 0 ? QueueMode.Flush : QueueMode.Add, map);
 #pragma warning restore CS0618
-			}
+					if (result != OperationResult.Success)
+						request.Completion.TrySetException(new InvalidOperationException($"Unable to queue text-to-speech chunk: {result}."));
+				}
 
-			await tcsUtterances.Task;
+				completed = await request.Completion.Task;
+				return completed;
+			}
+			finally
+			{
+				progressListener.SetRequest(null);
+				if (submitted && !completed && tts.Stop() != OperationResult.Success)
+					Debug.WriteLine("Unable to stop the text-to-speech engine.");
+			}
 		}
 
 		public void OnInit(OperationResult status)
@@ -235,11 +233,47 @@ namespace Microsoft.Maui.Media
 			return false;
 		}
 
-		public void OnUtteranceCompleted(string utteranceId)
+		sealed class SpeechProgressListener : UtteranceProgressListener
 		{
-			numCompletedUtterances++;
-			if (numCompletedUtterances >= numExpectedUtterances)
-				tcsUtterances?.TrySetResult(true);
+			SpeechRequest request;
+
+			public void SetRequest(SpeechRequest value) => Volatile.Write(ref request, value);
+
+			public override void OnStart(string utteranceId) { }
+
+			public override void OnDone(string utteranceId) =>
+				Volatile.Read(ref request)?.OnChunkFinished(utteranceId, true);
+
+			public override void OnStop(string utteranceId, bool interrupted) =>
+				Volatile.Read(ref request)?.OnChunkFinished(utteranceId, false);
+
+			[Obsolete("Use the overload that provides the error code.")]
+			public override void OnError(string utteranceId) =>
+				Volatile.Read(ref request)?.OnChunkFinished(utteranceId, false, "Unknown error");
+
+			public override void OnError(string utteranceId, TextToSpeechError errorCode) =>
+				Volatile.Read(ref request)?.OnChunkFinished(utteranceId, false, errorCode.ToString());
+		}
+
+		sealed class SpeechRequest(string[] chunkIds)
+		{
+			readonly HashSet<string> pending = new(chunkIds, StringComparer.Ordinal);
+
+			public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+			public void OnChunkFinished(string chunkId, bool completed, string error = null)
+			{
+				lock (pending)
+				{
+					if (!pending.Remove(chunkId))
+						return;
+
+					if (error is not null)
+						Completion.TrySetException(new InvalidOperationException($"Text-to-speech playback failed: {error}."));
+					else if (!completed || pending.Count == 0)
+						Completion.TrySetResult(completed);
+				}
+			}
 		}
 
 #pragma warning disable 0618

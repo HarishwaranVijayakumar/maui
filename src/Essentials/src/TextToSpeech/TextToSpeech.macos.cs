@@ -17,7 +17,7 @@ namespace Microsoft.Maui.Media
 				.Select(voice => NSSpeechSynthesizer.AttributesForVoice(voice))
 				.Select(attribute => new Locale(attribute["VoiceLanguage"]?.ToString(), null, attribute["VoiceName"]?.ToString(), attribute["VoiceIdentifier"]?.ToString())));
 
-		async Task PlatformSpeakAsync(string text, SpeechOptions options, CancellationToken cancelToken = default)
+		async Task<bool> PlatformSpeakAsync(string text, SpeechOptions options, CancellationToken cancelToken = default)
 		{
 			var ss = speechSynthesizer.Value;
 			var ssd = (SpeechSynthesizerDelegate)ss.Delegate;
@@ -47,7 +47,7 @@ namespace Microsoft.Maui.Media
 
 				using (cancelToken.Register(TryCancel))
 				{
-					await tcs.Task;
+					return await tcs.Task;
 				}
 			}
 			finally
@@ -62,7 +62,7 @@ namespace Microsoft.Maui.Media
 				// hWord is obsolete, but only just the latest release
 				ss.StopSpeaking(NSSpeechBoundary.hWord);
 #pragma warning restore 0618
-				tcs.TrySetResult(true);
+				tcs.TrySetResult(false);
 			}
 
 			void OnFinishedSpeaking(bool completed)

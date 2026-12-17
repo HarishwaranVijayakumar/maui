@@ -1,3 +1,17 @@
 ﻿<ContentPage x:Class="Maui.Controls.Sample.MainPage"
-             xmlns:local="clr-namespace:Maui.Controls.Sample">
+             Title="Speech completion">
+    <ScrollView>
+        <VerticalStackLayout Padding="24"
+                             Spacing="12">
+            <Label Text="Text-to-speech completion"
+                   FontSize="24"
+                   SemanticProperties.HeadingLevel="Level1"/>
+            <Label Text="Tap Speak hello. When the greeting finishes playing, the callback reports its ID."/>
+            <Button x:Name="SpeakHelloButton"
+                    Text="Speak hello"
+                    Clicked="OnSpeakHelloClicked"/>
+            <Label x:Name="StatusLabel"
+                   Text="Ready."/>
+        </VerticalStackLayout>
+    </ScrollView>
 </ContentPage>

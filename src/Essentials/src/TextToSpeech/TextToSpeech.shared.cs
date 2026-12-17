@@ -205,20 +205,26 @@ namespace Microsoft.Maui.Media
 					throw new ArgumentOutOfRangeException(nameof(options), $"Rate must be >= {RateMin} and <= {RateMax}");
 			}
 
-			await QueueSpeechAsync(() => PlatformSpeakAsync(text, options, cancelToken), cancelToken);
+			await QueueSpeechAsync(() => PlatformSpeakAsync(text, options, cancelToken), options, cancelToken);
 		}
 
-		internal async Task QueueSpeechAsync(Func<Task> speak, CancellationToken cancelToken)
+		internal async Task QueueSpeechAsync(Func<Task<bool>> speak, SpeechOptions? options, CancellationToken cancelToken)
 		{
+			var utteranceId = options?.UtteranceId;
+			var utteranceCompleted = options?.UtteranceCompleted;
+			bool completed;
 			await semaphore.WaitAsync(cancelToken);
 			try
 			{
-				await speak();
+				completed = await speak();
 			}
 			finally
 			{
 				semaphore.Release();
 			}
+
+			if (completed)
+				utteranceCompleted?.Invoke(utteranceId);
 		}
 	}
 
@@ -332,5 +338,20 @@ namespace Microsoft.Maui.Media
 		/// </summary>
 		/// <remarks>This value should be between <c>0.1f</c> and <c>2.0f</c>.</remarks>
 		public float? Rate { get; set; }
+
+		/// <summary>
+		/// Gets or sets the caller-supplied identifier passed to <see cref="UtteranceCompleted"/>.
+		/// </summary>
+		public string? UtteranceId { get; set; }
+
+		/// <summary>
+		/// Gets or sets a callback invoked once after the entire request finishes playing successfully.
+		/// </summary>
+		/// <remarks>
+		/// The callback receives <see cref="UtteranceId"/>, which may be <see langword="null"/>.
+		/// It is not invoked for cancelled or failed playback and is not guaranteed to run on the UI thread.
+		/// Exceptions thrown by the callback propagate through the task returned by <see cref="ITextToSpeech.SpeakAsync"/>.
+		/// </remarks>
+		public Action<string?>? UtteranceCompleted { get; set; }
 	}
 }

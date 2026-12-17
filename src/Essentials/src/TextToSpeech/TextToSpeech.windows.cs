@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -18,54 +17,47 @@ namespace Microsoft.Maui.Media
 		Task<IEnumerable<Locale>> PlatformGetLocalesAsync() =>
 			Task.FromResult(SpeechSynthesizer.AllVoices.Select(v => new Locale(v.Language, null, v.DisplayName, v.Id)));
 
-		async Task PlatformSpeakAsync(string text, SpeechOptions options, CancellationToken cancelToken = default)
+		async Task<bool> PlatformSpeakAsync(string text, SpeechOptions options, CancellationToken cancelToken = default)
 		{
-			var tcsUtterance = new TaskCompletionSource<bool>();
+			var ssml = GetSpeakParametersSSMLProsody(text, options);
+			using var speechSynthesizer = new SpeechSynthesizer();
+
+			if (!string.IsNullOrWhiteSpace(options?.Locale?.Id))
+			{
+				var voiceInfo = SpeechSynthesizer.AllVoices.FirstOrDefault(v => v.Id == options.Locale.Id) ?? SpeechSynthesizer.DefaultVoice;
+				speechSynthesizer.Voice = voiceInfo;
+			}
+
+			using var stream = await speechSynthesizer.SynthesizeSsmlToStreamAsync(ssml);
+			using var source = MediaSource.CreateFromStream(stream, stream.ContentType);
+			using var player = new MediaPlayer();
+			var tcsUtterance = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			using var registration = cancelToken.Register(() => tcsUtterance.TrySetResult(false));
 
 			try
 			{
-				var player = new MediaPlayer();
-
-				var ssml = GetSpeakParametersSSMLProsody(text, options);
-
-				var speechSynthesizer = new SpeechSynthesizer();
-
-				if (!string.IsNullOrWhiteSpace(options?.Locale?.Id))
+				player.MediaEnded += OnMediaEnded;
+				player.MediaFailed += OnMediaFailed;
+				if (!tcsUtterance.Task.IsCompleted)
 				{
-					var voiceInfo = SpeechSynthesizer.AllVoices.FirstOrDefault(v => v.Id == options.Locale.Id) ?? SpeechSynthesizer.DefaultVoice;
-					speechSynthesizer.Voice = voiceInfo;
+					player.Source = source;
+					if (!tcsUtterance.Task.IsCompleted)
+						player.Play();
 				}
 
-				var stream = await speechSynthesizer.SynthesizeSsmlToStreamAsync(ssml);
-
-				player.MediaEnded += PlayerMediaEnded;
-				player.Source = MediaSource.CreateFromStream(stream, stream.ContentType);
-				player.Play();
-
-				void OnCancel()
-				{
-					player.PlaybackSession.PlaybackRate = 0;
-					tcsUtterance.TrySetResult(true);
-				}
-
-				using (cancelToken.Register(OnCancel))
-				{
-					await tcsUtterance.Task;
-				}
-
-				player.MediaEnded -= PlayerMediaEnded;
-				player.Dispose();
-
-				void PlayerMediaEnded(MediaPlayer sender, object args)
-				{
-					tcsUtterance.TrySetResult(true);
-				}
+				return await tcsUtterance.Task;
 			}
-			catch (Exception ex)
+			finally
 			{
-				Debug.WriteLine("Unable to playback stream: " + ex);
-				tcsUtterance.TrySetException(ex);
+				player.MediaEnded -= OnMediaEnded;
+				player.MediaFailed -= OnMediaFailed;
 			}
+
+			void OnMediaEnded(MediaPlayer sender, object args) =>
+				tcsUtterance.TrySetResult(true);
+
+			void OnMediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args) =>
+				tcsUtterance.TrySetException(new InvalidOperationException($"Unable to play synthesized speech: {args.ErrorMessage}", args.ExtendedErrorCode));
 		}
 
 		internal static string GetSpeakParametersSSMLProsody(string text, SpeechOptions options)
