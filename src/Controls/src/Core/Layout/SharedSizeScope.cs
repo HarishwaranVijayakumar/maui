@@ -22,6 +22,8 @@ namespace Microsoft.Maui.Controls
 		bool _cycleDetected;
 		int _changingCommitCount;
 
+		public int SizeVersion { get; private set; }
+
 		public SharedSizeScope(Element owner)
 		{
 			_owner = owner;
@@ -290,6 +292,7 @@ namespace Microsoft.Maui.Controls
 			foreach (var pair in nextSizes)
 				_sharedSizes.Add(pair.Key, pair.Value);
 			RememberSizeState(nextSizes);
+			SizeVersion++;
 
 			for (int gridIndex = 0; gridIndex < _grids.Count; gridIndex++)
 			{

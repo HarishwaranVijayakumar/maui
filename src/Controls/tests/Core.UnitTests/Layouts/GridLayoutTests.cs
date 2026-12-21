@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Microsoft.Maui.Dispatching;
 using Microsoft.Maui.Graphics;
+using Microsoft.Maui.UnitTests;
 using NSubstitute;
 using Xunit;
 
@@ -151,6 +153,172 @@ namespace Microsoft.Maui.Controls.Core.UnitTests.Layouts
 			AssertTrackSizes(true, new Size(80, 36));
 		}
 
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void SharedTracksShrinkWhenAncestorIsHiddenAndGrowWhenShown(bool fixedColumn)
+		{
+			using var fixture = new BaseTestFixture();
+			var shortContent = new GridTestView(30, 12);
+			var first = CreateSharedAutoGrid(shortContent);
+			var second = CreateSharedAutoGrid(new GridTestView(80, 36));
+			if (fixedColumn)
+			{
+				second.ColumnDefinitions[0].Width = new GridLength(80);
+			}
+
+			var section = new VerticalStackLayout { Children = { second } };
+			var scope = new VerticalStackLayout { Children = { first, section } };
+			Grid.SetIsSharedSizeScope(scope, true);
+			MeasureAndArrange(second);
+			MeasureAndArrange(first);
+			Assert.Equal(new Size(80, 36), shortContent.Bounds.Size);
+
+			section.IsVisible = false;
+			Assert.True(second.IsVisible);
+			MeasureAndArrange(first);
+			Assert.Equal(new Size(30, 12), shortContent.Bounds.Size);
+
+			section.IsVisible = true;
+			MeasureAndArrange(second);
+			MeasureAndArrange(first);
+			Assert.Equal(new Size(80, 36), shortContent.Bounds.Size);
+		}
+
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public void NestedChildSizeChangeUpdatesSharedColumn(bool skipPropagation)
+		{
+			using var fixture = new BaseTestFixture();
+			bool previous = VisualElement.SkipMeasureInvalidatedPropagation;
+			VisualElement.SkipMeasureInvalidatedPropagation = skipPropagation;
+			try
+			{
+				var child = new Label { WidthRequest = 80 };
+				var childHandler = ListenForInvalidation(child);
+				childHandler.GetDesiredSize(Arg.Any<double>(), Arg.Any<double>())
+					.Returns(_ => new Size(child.WidthRequest, 12));
+				var nested = new VerticalStackLayout { Children = { child } };
+				var nestedHandler = ListenForInvalidation(nested);
+				nestedHandler.GetDesiredSize(Arg.Any<double>(), Arg.Any<double>())
+					.Returns(call => nested.CrossPlatformMeasure(call.ArgAt<double>(0), call.ArgAt<double>(1)));
+				var reportingGrid = CreateSharedAutoGrid(nested);
+				var peerContent = new GridTestView(30, 12);
+				var peer = CreateSharedAutoGrid(peerContent);
+				var scope = new VerticalStackLayout { Children = { reportingGrid, peer } };
+				Grid.SetIsSharedSizeScope(scope, true);
+				var reportingHandler = ListenForInvalidation(reportingGrid);
+				var peerHandler = ListenForInvalidation(peer);
+
+				MeasureAndArrange(reportingGrid);
+				MeasureAndArrange(peer);
+				Assert.Equal(80, peerContent.Bounds.Width);
+				reportingHandler.ClearReceivedCalls();
+				peerHandler.ClearReceivedCalls();
+
+				child.WidthRequest = 45;
+				AssertInvalidated(reportingHandler);
+				MeasureAndArrange(reportingGrid);
+				AssertInvalidated(peerHandler);
+				MeasureAndArrange(peer);
+				Assert.Equal(45, peerContent.Bounds.Width);
+			}
+			finally
+			{
+				VisualElement.SkipMeasureInvalidatedPropagation = previous;
+			}
+		}
+
+		[Fact]
+		public void SharedSizeUpdatesResumeWhenDispatcherBecomesAvailable()
+		{
+			using var fixture = new BaseTestFixture();
+			var previousApplication = Application.Current;
+			try
+			{
+				Application.Current = null;
+				DispatcherProviderStubOptions.SkipDispatcherCreation = true;
+				DispatcherProvider.SetCurrent(new DispatcherProviderStub());
+				Assert.Null(Dispatcher.GetForCurrentThread());
+				var shortContent = new GridTestView(30, 12);
+				var first = CreateSharedAutoGrid(shortContent);
+				var second = CreateSharedAutoGrid(new GridTestView(80, 36));
+				var scope = new VerticalStackLayout { Children = { new Grid(), first, second } };
+				Grid.SetIsSharedSizeScope(scope, true);
+
+				MeasureAndArrange(first);
+				Assert.Equal(new Size(30, 12), shortContent.Bounds.Size);
+
+				DispatcherProviderStubOptions.SkipDispatcherCreation = false;
+				DispatcherProvider.SetCurrent(new DispatcherProviderStub());
+				MeasureAndArrange(second);
+				MeasureAndArrange(first);
+				Assert.Equal(new Size(80, 36), shortContent.Bounds.Size);
+			}
+			finally
+			{
+				DispatcherProviderStubOptions.SkipDispatcherCreation = false;
+				Application.Current = previousApplication;
+			}
+		}
+
+		[Fact]
+		public void SharedSizeConvergenceGuardStopsConstraintFeedback()
+		{
+			using var fixture = new BaseTestFixture();
+			var pending = new Queue<Action>();
+			DispatcherProviderStubOptions.InvokeOnMainThread = pending.Enqueue;
+			DispatcherProvider.SetCurrent(new DispatcherProviderStub());
+			try
+			{
+				var feedbackGrid = new Grid
+				{
+					RowDefinitions = { new RowDefinition(GridLength.Auto) { SharedSizeGroup = "Feedback" } },
+					Children = { new ConstraintFeedbackView() }
+				};
+				var observerGrid = new Grid
+				{
+					RowDefinitions = { new RowDefinition(GridLength.Auto) { SharedSizeGroup = "Feedback" } }
+				};
+				var scope = new VerticalStackLayout { Children = { feedbackGrid, observerGrid } };
+				Grid.SetIsSharedSizeScope(scope, true);
+
+				var sharedHeights = new List<double>();
+				for (int i = 0; i < 34 && pending.TryDequeue(out var commit); i++)
+				{
+					commit();
+					double sharedHeight = ((Maui.ILayout)observerGrid).CrossPlatformMeasure(240, 120).Height;
+					sharedHeights.Add(sharedHeight);
+
+					// Model a parent that gives the reporting grid less width when the shared track grows.
+					((Maui.ILayout)feedbackGrid).CrossPlatformMeasure(240 - sharedHeight, 120);
+				}
+
+				Assert.True(sharedHeights.Count >= 3, "The test did not reach both feedback states.");
+				Assert.Equal(80, sharedHeights[1]);
+				Assert.Equal(30, sharedHeights[2]);
+				Assert.True(pending.Count == 0, $"Shared sizing still queued a commit after {sharedHeights.Count - 1} feedback callbacks.");
+
+				// Stop feeding committed sizes back and simulate a new external width.
+				((Maui.ILayout)feedbackGrid).CrossPlatformMeasure(225, 120);
+				Assert.Single(pending);
+				pending.Dequeue()();
+				Assert.Equal(80, ((Maui.ILayout)observerGrid).CrossPlatformMeasure(240, 120).Height);
+				GC.KeepAlive(scope);
+			}
+			finally
+			{
+				DispatcherProviderStubOptions.InvokeOnMainThread = null;
+			}
+		}
+
+		sealed class ConstraintFeedbackView : View
+		{
+			protected override Size MeasureOverride(double widthConstraint, double heightConstraint)
+				=> new Size(10, widthConstraint >= 200 ? 80 : 30);
+		}
+
 		[Fact]
 		public void GroupedStarBecomesAutoOnlyInsideScopeAndUngroupedStarsKeepTheirWeights()
 		{
@@ -208,6 +376,37 @@ namespace Microsoft.Maui.Controls.Core.UnitTests.Layouts
 			Assert.Equal(90, nestedContent.Bounds.Width);
 		}
 
+		[Theory]
+		[InlineData(true, true, 1)]
+		[InlineData(true, false, 2)]
+		[InlineData(false, true, 2)]
+		[InlineData(false, false, 3)]
+		public void SharedSizeMeasureSkipsProbesForFixedGroups(bool fixedColumn, bool fixedRow, int expectedMeasures)
+		{
+			using var fixture = new BaseTestFixture();
+			var content = new GridTestView(30, 12);
+			var grid = CreateSharedAutoGrid(content);
+			var peer = CreateSharedAutoGrid(new GridTestView(10, 10));
+			if (fixedColumn)
+			{
+				peer.ColumnDefinitions[0].Width = new GridLength(60);
+			}
+
+			if (fixedRow)
+			{
+				peer.RowDefinitions[0].Height = new GridLength(40);
+			}
+
+			var scope = new VerticalStackLayout { Children = { grid, peer } };
+			Grid.SetIsSharedSizeScope(scope, true);
+
+			var layout = (Maui.ILayout)grid;
+			layout.CrossPlatformMeasure(240, 120);
+			Assert.Equal(expectedMeasures, content.MeasureCount);
+			layout.CrossPlatformArrange(new Rect(0, 0, 240, 120));
+			Assert.Equal(new Size(fixedColumn ? 60 : 30, fixedRow ? 40 : 12), content.Bounds.Size);
+		}
+
 		static Grid CreateSharedAutoGrid(View content)
 		{
 			var grid = new Grid
@@ -228,8 +427,11 @@ namespace Microsoft.Maui.Controls.Core.UnitTests.Layouts
 
 		sealed class GridTestView(double width, double height) : View
 		{
+			public int MeasureCount { get; private set; }
+
 			protected override Size MeasureOverride(double widthConstraint, double heightConstraint)
 			{
+				MeasureCount++;
 				DesiredSize = new Size(width, height);
 				return DesiredSize;
 			}

@@ -32,18 +32,18 @@ namespace Microsoft.Maui.Layouts
 			{
 				sharedSize.OnMeasureConstraintsChanged(widthConstraint, heightConstraint);
 
-				bool hasSharedColumns = sharedSize.HasSharedSizes(isColumn: true);
-				bool hasSharedRows = sharedSize.HasSharedSizes(isColumn: false);
+				var (hasSharedColumns, probeColumns) = sharedSize.GetSharedSizeRequirements(isColumn: true);
+				var (hasSharedRows, probeRows) = sharedSize.GetSharedSizeRequirements(isColumn: false);
 				if (hasSharedColumns || hasSharedRows)
 				{
-					if (hasSharedColumns)
+					if (probeColumns)
 					{
 						var columnProbe = new GridStructure(Grid, widthConstraint, heightConstraint, sharedSize,
 							ignoreSharedColumns: true);
 						columnProbe.ReportSharedSizes(sharedSize, isColumn: true);
 					}
 
-					if (hasSharedRows)
+					if (probeRows)
 					{
 						var rowProbe = new GridStructure(Grid, widthConstraint, heightConstraint, sharedSize,
 							ignoreSharedRows: true);

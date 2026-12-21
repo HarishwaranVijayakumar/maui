@@ -21,6 +21,7 @@ namespace Microsoft.Maui.Controls
 		WeakReference<SharedSizeScope> _sharedSizeScope;
 		bool _hasSharedDefinitions;
 		Visibility _lastSharedVisibility;
+		int _lastMeasuredSharedSizeVersion;
 		double _lastSharedWidthConstraint;
 		double _lastSharedHeightConstraint;
 		bool _hasSharedMeasureConstraints;
@@ -459,8 +460,8 @@ namespace Microsoft.Maui.Controls
 			public void OnMeasureConstraintsChanged(double widthConstraint, double heightConstraint)
 				=> _grid.OnSharedMeasureConstraintsChanged(widthConstraint, heightConstraint);
 
-			public bool HasSharedSizes(bool isColumn)
-				=> _grid.HasSharedSizes(isColumn);
+			public (bool HasSharedSizes, bool NeedsProbe) GetSharedSizeRequirements(bool isColumn)
+				=> _grid.GetSharedSizeRequirements(isColumn);
 
 			public bool TryGetSharedSize(bool isColumn, int index, out GridLength gridLength, out double size)
 				=> _grid.TryGetSharedSize(isColumn, index, out gridLength, out size);
@@ -590,6 +591,8 @@ namespace Microsoft.Maui.Controls
 
 			previousScope?.Unregister(this);
 			_sharedSizeScope = scope is not null ? new WeakReference<SharedSizeScope>(scope) : null;
+			_lastMeasuredSharedSizeVersion = scope?.SizeVersion ?? 0;
+			_hasSharedMeasureConstraints = false;
 			scope?.Register(this);
 			UpdateSharedDescendantSubscriptions();
 
@@ -684,6 +687,7 @@ namespace Microsoft.Maui.Controls
 
 		void AddSharedDescendantSubscription(VisualElement visualElement)
 		{
+			// Listen directly because apps can disable MeasureInvalidated propagation.
 			if (_sharedDescendants.Add(visualElement))
 			{
 				visualElement.MeasureInvalidated += OnSharedDescendantMeasureInvalidated;
@@ -833,25 +837,31 @@ namespace Microsoft.Maui.Controls
 			return false;
 		}
 
-		bool HasSharedSizes(bool isColumn)
+		(bool HasSharedSizes, bool NeedsProbe) GetSharedSizeRequirements(bool isColumn)
 		{
 			if (CurrentSharedSizeScope is not { } scope)
 			{
-				return false;
+				return (false, false);
 			}
 
+			bool hasSharedSizes = false;
 			int count = GetSharedDefinitionCount(isColumn);
 			for (int i = 0; i < count; i++)
 			{
 				if (TryGetSharedDefinition(isColumn, i, out var group, out _)
 					&& group is not null
-					&& scope.TryGetSharedSize(group, out _, out _))
+					&& scope.TryGetSharedSize(group, out var sharedLength, out _))
 				{
-					return true;
+					if (!sharedLength.IsAbsolute)
+					{
+						return (true, true);
+					}
+
+					hasSharedSizes = true;
 				}
 			}
 
-			return false;
+			return (hasSharedSizes, false);
 		}
 
 		void OnSharedMeasureConstraintsChanged(double widthConstraint, double heightConstraint)
@@ -862,6 +872,9 @@ namespace Microsoft.Maui.Controls
 			}
 
 			scope.TryScheduleCommit(this);
+			// A new shared-size version can change the constraints of the next measure.
+			bool followsSharedSizeUpdate = _lastMeasuredSharedSizeVersion != scope.SizeVersion;
+			_lastMeasuredSharedSizeVersion = scope.SizeVersion;
 			if (_hasSharedMeasureConstraints
 				&& _lastSharedWidthConstraint.Equals(widthConstraint)
 				&& _lastSharedHeightConstraint.Equals(heightConstraint))
@@ -872,7 +885,10 @@ namespace Microsoft.Maui.Controls
 			_hasSharedMeasureConstraints = true;
 			_lastSharedWidthConstraint = widthConstraint;
 			_lastSharedHeightConstraint = heightConstraint;
-			scope.ResetConvergenceTracking();
+			if (!followsSharedSizeUpdate)
+			{
+				scope.ResetConvergenceTracking();
+			}
 		}
 
 		bool TryGetSharedSize(bool isColumn, int index, out GridLength gridLength, out double size)

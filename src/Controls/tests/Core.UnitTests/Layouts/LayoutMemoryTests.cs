@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -8,6 +9,40 @@ namespace Microsoft.Maui.Controls.Core.UnitTests.Layouts
 	[Category(TestCategory.Memory)]
 	public class LayoutMemoryTests
 	{
+		[Theory]
+		[InlineData(false, false)]
+		[InlineData(true, false)]
+		[InlineData(true, true)]
+		public async Task RetainedGridDoesNotKeepItsAncestorTreeAlive(bool grouped, bool scoped)
+		{
+			Grid grid;
+			WeakReference ancestor;
+			using (var fixture = new BaseTestFixture())
+			{
+				grid = new Grid();
+				if (grouped)
+				{
+					grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto) { SharedSizeGroup = "Labels" });
+				}
+
+				ancestor = AttachGridToTree(grid, scoped);
+			}
+
+			await TestHelpers.Collect();
+
+			Assert.False(await ancestor.WaitForCollect(), "The retained grid should not keep its ancestor alive.");
+			GC.KeepAlive(grid);
+		}
+
+		[MethodImpl(MethodImplOptions.NoInlining)]
+		static WeakReference AttachGridToTree(Grid grid, bool scoped)
+		{
+			var section = new VerticalStackLayout { Children = { grid } };
+			var root = new VerticalStackLayout { Children = { section } };
+			Grid.SetIsSharedSizeScope(root, scoped);
+			return new WeakReference(root);
+		}
+
 		[Theory]
 		[InlineData(typeof(StackLayout))]
 		[InlineData(typeof(VerticalStackLayout))]

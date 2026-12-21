@@ -4,7 +4,7 @@ namespace Microsoft.Maui.Layouts
 	{
 		void OnMeasureConstraintsChanged(double widthConstraint, double heightConstraint);
 
-		bool HasSharedSizes(bool isColumn);
+		(bool HasSharedSizes, bool NeedsProbe) GetSharedSizeRequirements(bool isColumn);
 
 		bool TryGetSharedSize(bool isColumn, int index, out GridLength gridLength, out double size);
 
