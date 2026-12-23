@@ -1178,36 +1178,50 @@ namespace Microsoft.Maui.Controls.Core.UnitTests.Layouts
 		}
 
 		[Theory]
-		[InlineData(true, 55, 40)]
-		[InlineData(false, 75, 20)]
-		public void GrowingAutoSizedBasisItemMeasuresWithMaximumOnOuterSlotOnlyWhenFilling(
-			bool fill, double contentWidth, double contentHeight)
+		[InlineData(FlexDirection.Row, true, 2.5)]
+		[InlineData(FlexDirection.Row, false, 0)]
+		[InlineData(FlexDirection.Column, true, 2.5)]
+		[InlineData(FlexDirection.Column, false, 0)]
+		public void GrowingAutoSizedBasisItemMeasuresWithMaximumInsideMargins(
+			FlexDirection direction, bool fill, double expectedOffset)
 		{
-			var flexLayout = AttachWithExplicitContentSizing(new Grid(), new FlexLayout { Wrap = FlexWrap.Wrap });
+			bool isRow = direction == FlexDirection.Row;
+			var flexLayout = AttachWithExplicitContentSizing(new Grid(), new FlexLayout { Direction = direction, Wrap = FlexWrap.Wrap });
 			var handler = Substitute.For<IViewHandler>();
 			handler.GetDesiredSize(Arg.Any<double>(), Arg.Any<double>())
 				.Returns(args =>
 				{
 					// Model the handler's native maximum: it sees a constraint without margins.
-					double width = Math.Min(75, args.ArgAt<double>(0));
-					return new Size(width, width < 70 ? 40 : 20);
+					double mainSize = Math.Min(75, args.ArgAt<double>(isRow ? 0 : 1));
+					double crossSize = mainSize < 70 ? 40 : 20;
+					return isRow ? new Size(mainSize, crossSize) : new Size(crossSize, mainSize);
 				});
 			var label = new Label
 			{
 				Handler = handler,
-				Margin = new Thickness(0, 0, 20, 0),
-				MaximumWidthRequest = 75,
-				HorizontalOptions = fill ? LayoutOptions.Fill : LayoutOptions.Start
+				Margin = isRow ? new Thickness(0, 0, 20, 0) : new Thickness(0, 0, 0, 20)
 			};
+			if (isRow)
+			{
+				label.MaximumWidthRequest = 75;
+				label.HorizontalOptions = fill ? LayoutOptions.Fill : LayoutOptions.Start;
+			}
+			else
+			{
+				label.MaximumHeightRequest = 75;
+				label.VerticalOptions = fill ? LayoutOptions.Fill : LayoutOptions.Start;
+			}
+
 			FlexLayout.SetBasis(label, new FlexBasis(60));
 			FlexLayout.SetGrow(label, 1);
 			flexLayout.Add(label);
 
-			var measured = flexLayout.CrossPlatformMeasure(100, double.PositiveInfinity);
-			flexLayout.CrossPlatformArrange(new Rect(0, 0, 100, measured.Height));
+			var measured = flexLayout.CrossPlatformMeasure(
+				isRow ? 100 : double.PositiveInfinity, isRow ? double.PositiveInfinity : 100);
+			flexLayout.CrossPlatformArrange(new Rect(Point.Zero, measured));
 
-			Assert.Equal(new Size(100, contentHeight), measured);
-			Assert.Equal(new Rect(fill ? 12.5 : 0, 0, contentWidth, contentHeight), label.Frame);
+			Assert.Equal(isRow ? new Size(100, 20) : new Size(20, 100), measured);
+			Assert.Equal(isRow ? new Rect(expectedOffset, 0, 75, 20) : new Rect(0, expectedOffset, 20, 75), label.Frame);
 		}
 
 		[Theory]

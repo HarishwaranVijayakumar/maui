@@ -60,7 +60,7 @@ namespace Microsoft.Maui.Layouts
 			return new Rect(frameX, frameY, frameWidth, frameHeight);
 		}
 
-		static double ResolveFillLength(double available, double maximum, double margin)
+		internal static double ResolveFillLength(double available, double maximum, double margin)
 		{
 			// The slot includes margins, but the maximum applies only to the view's frame.
 			return double.IsPositiveInfinity(maximum) ? available : Math.Min(available, maximum + margin);

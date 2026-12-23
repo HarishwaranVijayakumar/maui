@@ -6,6 +6,7 @@ using Microsoft.Maui.Controls.Internals;
 using Microsoft.Maui.Graphics;
 using Microsoft.Maui.Layouts;
 using Flex = Microsoft.Maui.Layouts.Flex;
+using CoreLayoutExtensions = Microsoft.Maui.Layouts.LayoutExtensions;
 
 namespace Microsoft.Maui.Controls
 {
@@ -577,16 +578,18 @@ namespace Microsoft.Maui.Controls
 
 						if (useMainAxisContentSize && !it.Basis.IsAuto)
 						{
-							// Match ComputeFrame: a filling child's maximum caps the outer slot before margins are removed.
+							// Match ComputeFrame: a filling child's maximum applies inside its margins.
 							if (mainAxisIsHorizontal && !hasExplicitWidth && !float.IsNaN(w))
 							{
-								double slot = it.HasNonFillMainAxisAlignment ? w : Math.Min(w, child.MaximumWidth);
-								sizeConstraints.Width = Math.Max(child.Margin.HorizontalThickness, Math.Min(sizeConstraints.Width, slot));
+								double margin = child.Margin.HorizontalThickness;
+								double slot = it.HasNonFillMainAxisAlignment ? w : CoreLayoutExtensions.ResolveFillLength(w, child.MaximumWidth, margin);
+								sizeConstraints.Width = Math.Max(margin, Math.Min(sizeConstraints.Width, slot));
 							}
 							else if (!mainAxisIsHorizontal && !hasExplicitHeight && !float.IsNaN(h))
 							{
-								double slot = it.HasNonFillMainAxisAlignment ? h : Math.Min(h, child.MaximumHeight);
-								sizeConstraints.Height = Math.Max(child.Margin.VerticalThickness, Math.Min(sizeConstraints.Height, slot));
+								double margin = child.Margin.VerticalThickness;
+								double slot = it.HasNonFillMainAxisAlignment ? h : CoreLayoutExtensions.ResolveFillLength(h, child.MaximumHeight, margin);
+								sizeConstraints.Height = Math.Max(margin, Math.Min(sizeConstraints.Height, slot));
 							}
 						}
 
