@@ -413,6 +413,25 @@ namespace Microsoft.Maui.UnitTests.Layouts
 			Assert.Equal(expectedHeight, frame.Height);
 		}
 
+		[Theory]
+		[InlineData(400, 45, 47, 300, 300)]
+		[InlineData(350, 25, 22, 290, 300)]
+		[InlineData(30, 25, 17, 0, 0)]
+		public void FillAppliesMaximumSizeInsideMargins(double slotSize, double x, double y, double width, double height)
+		{
+			var element = Substitute.For<IView>();
+			element.Margin.Returns(new Thickness(20, 10, 40, 30));
+			element.HorizontalLayoutAlignment.Returns(LayoutAlignment.Fill);
+			element.VerticalLayoutAlignment.Returns(LayoutAlignment.Fill);
+			element.Width.Returns(Dimension.Unset);
+			element.Height.Returns(Dimension.Unset);
+			element.MaximumWidth.Returns(300);
+			element.MaximumHeight.Returns(300);
+
+			var frame = element.ComputeFrame(new Rect(5, 7, slotSize, slotSize));
+
+			Assert.Equal(new Rect(x, y, width, height), frame);
+		}
 
 		[Fact]
 		public void MaxWidthOverridesFromCenter()

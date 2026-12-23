@@ -796,6 +796,7 @@ namespace Microsoft.Maui.Controls
 		/// <remarks>
 		/// <para>The default value is <see cref="double.PositiveInfinity"/>.</para>
 		/// <para><see cref="MaximumHeightRequest"/> is used to ensure that the element has no more than the specified height during layout.</para>
+		/// <para>The limit does not include the element's margin.</para>
 		/// <para>
 		/// Device-independent units (DIUs) provide a consistent unit of measurement across different screen densities.
 		/// One device-independent unit equals one pixel on a 96-DPI display.
@@ -816,6 +817,7 @@ namespace Microsoft.Maui.Controls
 		/// <remarks>
 		/// <para>The default value is <see cref="double.PositiveInfinity"/>.</para>
 		/// <para><see cref="MaximumWidthRequest"/> is used to ensure the element has no more than the specified width during layout.</para>
+		/// <para>The limit does not include the element's margin.</para>
 		/// <para>
 		/// Device-independent units (DIUs) provide a consistent unit of measurement across different screen densities.
 		/// One device-independent unit equals one pixel on a 96-DPI display.
