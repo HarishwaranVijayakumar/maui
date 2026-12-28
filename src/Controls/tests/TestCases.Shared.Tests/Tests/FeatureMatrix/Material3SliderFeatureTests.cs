@@ -483,7 +483,6 @@ public class Material3SliderFeatureTests : _GalleryUITest
 	}
 #endif
 
-#if TEST_FAILS_ON_ANDROID // Setting Minimum=10 with default Maximum=1 causes IllegalStateException in Material3 Slider (valueFrom must be < valueTo)
 	[Test]
 	[Category(UITestCategories.Material3)]
 	public void Material3Slider_SetMinimumAndChangeFlowDirection_RTL()
@@ -499,7 +498,6 @@ public class Material3SliderFeatureTests : _GalleryUITest
 		App.WaitForElementTillPageNavigationSettled("MinimumValueLabel");
 		VerifyScreenshot(tolerance: 0.5, retryTimeout: TimeSpan.FromSeconds(2));
 	}
-#endif
 
 	[Test]
 	[Category(UITestCategories.Material3)]

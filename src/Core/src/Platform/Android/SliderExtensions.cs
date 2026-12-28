@@ -24,14 +24,14 @@ namespace Microsoft.Maui.Platform
 
 		public static void UpdateMinimum(this Slider mSlider, ISlider slider)
 		{
-			mSlider.ValueFrom = (float)slider.Minimum;
+			UpdateRange(mSlider, slider);
 		}
 
 		public static void UpdateMaximum(this SeekBar seekBar, ISlider slider) => UpdateValue(seekBar, slider);
 
 		public static void UpdateMaximum(this Slider mSlider, ISlider slider)
 		{
-			mSlider.ValueTo = (float)slider.Maximum;
+			UpdateRange(mSlider, slider);
 		}
 
 		public static void UpdateValue(this SeekBar seekBar, ISlider slider)
@@ -45,9 +45,55 @@ namespace Microsoft.Maui.Platform
 
 		public static void UpdateValue(this Slider mSlider, ISlider slider)
 		{
-			if ((float)slider.Value != mSlider.Value)
+			UpdateRange(mSlider, slider);
+		}
+
+		static void UpdateRange(Slider mSlider, ISlider slider)
+		{
+			var minimum = (float)slider.Minimum;
+			var maximum = (float)slider.Maximum;
+			float value;
+
+			if (maximum <= minimum)
 			{
-				mSlider.Value = (float)slider.Value;
+				minimum = Math.Clamp(minimum, -float.MaxValue, MathF.BitDecrement(float.MaxValue));
+				maximum = MathF.BitIncrement(minimum);
+				value = minimum;
+			}
+			else
+			{
+				value = Math.Clamp((float)slider.Value, minimum, maximum);
+			}
+
+			// Keep ValueFrom strictly below ValueTo while updating the native bounds.
+			if (minimum < mSlider.ValueTo)
+			{
+				if (mSlider.ValueFrom != minimum)
+				{
+					mSlider.ValueFrom = minimum;
+				}
+
+				if (mSlider.ValueTo != maximum)
+				{
+					mSlider.ValueTo = maximum;
+				}
+			}
+			else
+			{
+				if (mSlider.ValueTo != maximum)
+				{
+					mSlider.ValueTo = maximum;
+				}
+
+				if (mSlider.ValueFrom != minimum)
+				{
+					mSlider.ValueFrom = minimum;
+				}
+			}
+
+			if (mSlider.Value != value)
+			{
+				mSlider.Value = value;
 			}
 		}
 
